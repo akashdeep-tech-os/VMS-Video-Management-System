@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import cache
 from app.core.database import get_db
 from app.core.deps import ensure_self_or_admin, get_current_user, require_admin
 from app.core.rbac import (
@@ -134,7 +135,7 @@ def get_user(
 
 
 @router.patch("/{user_id}", response_model=UserRead)
-def update_user(
+async def update_user(
     user_id: int,
     payload: UserUpdate,
     db: Session = Depends(get_db),
@@ -168,11 +169,17 @@ def update_user(
     )
     db.commit()
     db.refresh(user)
+
+    # Shared user-claims cache must not serve the old record.
+    await cache.delete(cache.key_user(user.id))
+    if password or role_changed:
+        # Tokens embed the old role (and password changes must kill sessions).
+        await cache.set_user_cutoff(user.id)
     return user
 
 
 @router.patch("/{user_id}/password", response_model=UserRead)
-def reset_password(
+async def reset_password(
     user_id: int,
     payload: PasswordUpdate,
     db: Session = Depends(get_db),
@@ -182,11 +189,13 @@ def reset_password(
     user.password_hash = _hash(payload.new_password)
     db.commit()
     db.refresh(user)
+    await cache.delete(cache.key_user(user.id))
+    await cache.set_user_cutoff(user.id)  # revoke existing sessions
     return user
 
 
 @router.delete("/{user_id}", status_code=204)
-def delete_user(
+async def delete_user(
     user_id: int,
     db: Session = Depends(get_db),
     current: User = Depends(require_admin),
@@ -204,6 +213,7 @@ def delete_user(
 
     db.delete(user)
     db.commit()
+    await cache.delete(cache.key_user(user.id))
     logger.info("Deleted user '%s'", user.username)
 
 

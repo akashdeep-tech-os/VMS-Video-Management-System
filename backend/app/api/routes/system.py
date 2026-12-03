@@ -1,18 +1,16 @@
 import asyncio
 import logging
 import platform
-import time
 
 from fastapi import APIRouter
 
+from app.core import cache
+from app.core.config import settings
 from app.schemas.system import CpuInfo, RamInfo, StorageInfo, SystemHealthResponse
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/system", tags=["system"])
-
-_cache: tuple[float, SystemHealthResponse] | None = None
-CACHE_TTL = 5.0  # seconds
 
 
 def _get_disk_path() -> str:
@@ -76,10 +74,9 @@ def _read_system_metrics() -> SystemHealthResponse:
 
 @router.get("/health", response_model=SystemHealthResponse)
 async def system_health() -> SystemHealthResponse:
-    global _cache
-    now = time.monotonic()
-    if _cache and now - _cache[0] < CACHE_TTL:
-        return _cache[1]
+    cached = await cache.get_json(cache.KEY_SYS_HEALTH)
+    if cached is not None:
+        return SystemHealthResponse.model_validate(cached)
 
     try:
         result = await asyncio.to_thread(_read_system_metrics)
@@ -92,5 +89,9 @@ async def system_health() -> SystemHealthResponse:
             storage=StorageInfo(total_gb=0, used_gb=0, free_gb=0, used_pct=0, free_pct=0),
         )
 
-    _cache = (now, result)
+    await cache.set_json(
+        cache.KEY_SYS_HEALTH,
+        result.model_dump(mode="json"),
+        settings.cache_system_ttl,
+    )
     return result

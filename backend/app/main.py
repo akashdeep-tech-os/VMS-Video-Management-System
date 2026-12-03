@@ -6,10 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
 from app.api.routes import auth, cameras, dashboard, health, nvr, playback, system, users
+from app.core import cache
 from app.core.bootstrap import ensure_bootstrap_admin
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging import setup_logging
+from app.core.redis import close_redis, init_redis
 from app.models.camera import Camera
 from app.services import mediamtx
 from app.services.onvif import build_rtsp_url, derive_mobile_path, derive_sub_path
@@ -80,10 +82,14 @@ async def _reregister_all_cameras() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting %s v%s (%s)", settings.app_name, settings.app_version, settings.app_env)
+    await init_redis()
     ensure_bootstrap_admin()
     await _reregister_all_cameras()
+    # stream_state was rewritten above: drop any stale camera/dashboard caches.
+    await cache.invalidate_camera_caches()
     yield
     await mediamtx.mediamtx.close()
+    await close_redis()
     logger.info("Shutting down %s", settings.app_name)
 
 

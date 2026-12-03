@@ -32,6 +32,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -39,6 +40,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
+from app.core import cache, redis as redis_conn
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -59,14 +61,110 @@ router = APIRouter(prefix="/playback", tags=["playback"])
 # DELETE /playback/stop, so a tampered query cannot un-register live cameras.
 PLAYBACK_PATH_PREFIX = "pb"
 
+# Registry entry hard ceiling (sliding): an orphaned entry can never outlive
+# this even if no one ever calls stop.
+PLAYBACK_REGISTRY_TTL_SECONDS = 12 * 3600
+
 # (user_id, camera_id) -> MediaMTX path currently serving that user's playback
-# for that camera. A seek registers a fresh path (the player re-mounts on a new
-# URL), so the previous one has to be de-registered here - the frontend only
-# stops the path it last saw, and a fast double seek could otherwise orphan the
-# middle one. Keying by user keeps two operators watching the same camera from
-# interfering with each other.
-_active_paths: dict[tuple[int, int], str] = {}
+# for that camera. A seek registers a fresh path (the player re-mounts on a
+# new URL), so the previous one has to be de-registered here - the frontend
+# only stops the path it last saw, and a fast double seek could otherwise
+# orphan the middle one. Keying by user keeps two operators watching the same
+# camera from interfering with each other.
+#
+# Primary store is a Redis hash shared by all workers; the local dict is the
+# fail-open fallback for single-process setups without Redis.
+_active_paths_local: dict[str, str] = {}
 _registration_lock = asyncio.Lock()
+
+
+def _field(user_id: int, camera_id: int) -> str:
+    return f"{user_id}:{camera_id}"
+
+
+async def _reg_get(field: str) -> str | None:
+    client = redis_conn.get_client()
+    if client is None:
+        return _active_paths_local.get(field)
+    try:
+        value = await client.hget(cache.KEY_PLAYBACK, field)
+        redis_conn._record_success()
+        return value  # type: ignore[no-any-return]
+    except Exception as exc:
+        redis_conn._record_failure(exc)
+        logger.debug("playback registry read failed: %s", exc)
+        return _active_paths_local.get(field)
+
+
+async def _reg_set(field: str, path: str) -> None:
+    _active_paths_local[field] = path
+    client = redis_conn.get_client()
+    if client is None:
+        return
+    try:
+        await client.hset(cache.KEY_PLAYBACK, field, path)
+        # Sliding ceiling: refresh the whole registry's expiry on every write.
+        await client.expire(cache.KEY_PLAYBACK, PLAYBACK_REGISTRY_TTL_SECONDS)
+        redis_conn._record_success()
+    except Exception as exc:
+        redis_conn._record_failure(exc)
+        logger.debug("playback registry write failed: %s", exc)
+
+
+async def _reg_delete(field: str) -> None:
+    _active_paths_local.pop(field, None)
+    client = redis_conn.get_client()
+    if client is None:
+        return
+    try:
+        await client.hdel(cache.KEY_PLAYBACK, field)
+        redis_conn._record_success()
+    except Exception as exc:
+        redis_conn._record_failure(exc)
+        logger.debug("playback registry delete failed: %s", exc)
+
+
+async def _reg_delete_by_path(path: str) -> None:
+    """Prune every registry entry pointing at ``path`` (both backends)."""
+    for field, value in list(_active_paths_local.items()):
+        if value == path:
+            del _active_paths_local[field]
+    client = redis_conn.get_client()
+    if client is None:
+        return
+    try:
+        mapping = await client.hgetall(cache.KEY_PLAYBACK)
+        redis_conn._record_success()
+        stale = [field for field, value in mapping.items() if value == path]
+        if stale:
+            await client.hdel(cache.KEY_PLAYBACK, *stale)
+    except Exception as exc:
+        redis_conn._record_failure(exc)
+        logger.debug("playback registry prune failed: %s", exc)
+
+
+@asynccontextmanager
+async def _registration_section(field: str):
+    """Exclusive section for playback path registration.
+
+    One global section (matching the original asyncio.Lock semantics): stop
+    does not know which (user, camera) a path belongs to, so begin/stop must
+    mutually exclude. Redis lock across workers; falls back to the in-process
+    asyncio.Lock for Redis-less single-process setups.
+    """
+    del field  # kept for call-site readability / future per-field locking
+    if redis_conn.get_client() is not None:
+        try:
+            async with cache.lock("pb:global", ttl_ms=10_000, wait_ms=10_000):
+                yield
+            return
+        except TimeoutError:
+            raise HTTPException(
+                status_code=503,
+                detail="Playback registration is busy, please retry",
+            )
+    async with _registration_lock:
+        yield
 
 
 def _path_name(user: User, camera_id: int, start: datetime) -> str:
@@ -165,19 +263,20 @@ async def _begin(db: Session, user: User, payload: PlaybackStartRequest) -> Play
     camera = _load_camera(db, user, payload.camera_id)
     start, end = _parse_window(payload.date, payload.time, payload.end_time)
     source = build_playback_source(camera, start, end, _brand_hints(db, camera))
-    key = (user.id, camera.id)
+    field = _field(user.id, camera.id)
     path = _path_name(user, camera.id, start)
 
-    async with _registration_lock:
-        previous = _active_paths.get(key)
+    async with _registration_section(field):
+        previous = await _reg_get(field)
         if previous and previous != path:
             await mediamtx.mediamtx.remove_path(previous)
         registered = await mediamtx.mediamtx.add_path(path, source)
         if registered:
-            _active_paths[key] = path
+            await _reg_set(field, path)
         else:
-            if _active_paths.get(key) in (previous, path):
-                _active_paths.pop(key, None)
+            current = await _reg_get(field)
+            if current == path:
+                await _reg_delete(field)
             raise HTTPException(
                 status_code=502,
                 detail="MediaMTX could not register the playback stream",
@@ -224,11 +323,9 @@ async def stop_playback(
 ) -> dict:
     if not media_mtx_path.startswith(f"{PLAYBACK_PATH_PREFIX}_"):
         raise HTTPException(status_code=400, detail="Not a playback path")
-    async with _registration_lock:
+    async with _registration_section(f"stop:{media_mtx_path}"):
         await mediamtx.mediamtx.remove_path(media_mtx_path)
-        for key, path in list(_active_paths.items()):
-            if path == media_mtx_path:
-                del _active_paths[key]
+        await _reg_delete_by_path(media_mtx_path)
     return {"status": "stopped", "mediaMtxPath": media_mtx_path}
 
 

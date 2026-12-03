@@ -15,3 +15,4 @@ class HealthResponse(BaseModel):
     environment: str
     database: ComponentStatus
     mediamtx: ComponentStatus
+    redis: ComponentStatus

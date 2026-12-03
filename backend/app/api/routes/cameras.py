@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import cache
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.camera import Camera
 from app.schemas.camera import CameraCreate, CameraCreateRtsp, CameraRead, CameraStatus, CameraUpdate
@@ -83,8 +85,16 @@ def _assert_endpoint_free(db: Session, ip: str, onvif_port: int, rtsp_port: int)
 
 
 @router.get("", response_model=list[CameraRead])
-def list_cameras(db: Session = Depends(get_db)) -> list[Camera]:
-    return list(db.scalars(select(Camera).order_by(*CAMERA_ORDER)).all())
+async def list_cameras(db: Session = Depends(get_db)) -> list[dict]:
+    """Full camera list, served from the shared cache for ~60 s."""
+    cached = await cache.get_json(cache.KEY_CAMERAS_LIST)
+    if cached is not None:
+        return cached  # type: ignore[no-any-return]
+
+    rows = list(db.scalars(select(Camera).order_by(*CAMERA_ORDER)).all())
+    payload = [CameraRead.model_validate(row).model_dump(mode="json") for row in rows]
+    await cache.set_json(cache.KEY_CAMERAS_LIST, payload, settings.cache_cameras_ttl)
+    return payload
 
 
 @router.get("/statuses", response_model=list[CameraStatus])
@@ -132,6 +142,7 @@ async def create_camera(payload: CameraCreate, db: Session = Depends(get_db)) ->
     await _register_path(camera)
     db.commit()
     db.refresh(camera)
+    await cache.invalidate_camera_caches()
     return camera
 
 
@@ -185,6 +196,7 @@ async def create_camera_rtsp(payload: CameraCreateRtsp, db: Session = Depends(ge
     await _register_path(camera)
     db.commit()
     db.refresh(camera)
+    await cache.invalidate_camera_caches()
     return camera
 
 
@@ -232,6 +244,7 @@ async def update_camera(camera_id: int, payload: CameraUpdate, db: Session = Dep
 
     db.commit()
     db.refresh(camera)
+    await cache.invalidate_camera_caches(camera.id)
     return camera
 
 
@@ -243,6 +256,6 @@ async def delete_camera(camera_id: int, db: Session = Depends(get_db)) -> None:
     await mediamtx.mediamtx.remove_path(mediamtx.path_name(camera.id))
     await mediamtx.mediamtx.remove_path(mediamtx.sub_path_name(camera.id))
     await mediamtx.mediamtx.remove_path(mediamtx.mobile_path_name(camera.id))
-    status_service._cache.pop(camera.id, None)
     db.delete(camera)
     db.commit()
+    await cache.invalidate_camera_caches(camera_id)

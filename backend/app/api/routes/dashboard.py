@@ -1,11 +1,12 @@
 import asyncio
 import logging
-import time
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import cache
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.camera import Camera
 from app.schemas.dashboard import (
@@ -25,25 +26,24 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
-_system_cache: tuple[float, float | None, float | None] | None = None  # (checked_at, cpu, memory)
-SYSTEM_TTL = 5.0
-
 
 async def _system_stats() -> tuple[float | None, float | None]:
-    """CPU/memory via psutil, cached briefly. None when psutil is unavailable."""
-    global _system_cache
-    now = time.monotonic()
-    if _system_cache and now - _system_cache[0] < SYSTEM_TTL:
-        return _system_cache[1], _system_cache[2]
-    try:
-        import psutil
+    """CPU/memory via psutil, shared across workers. None when psutil is unavailable."""
 
-        cpu, memory = await asyncio.to_thread(_read_system_stats)
-    except Exception as exc:
-        logger.debug("psutil stats unavailable: %s", exc)
-        cpu, memory = None, None
-    _system_cache = (now, cpu, memory)
-    return cpu, memory
+    async def compute() -> dict:
+        try:
+            import psutil  # noqa: F401
+
+            cpu, memory = await asyncio.to_thread(_read_system_stats)
+        except Exception as exc:
+            logger.debug("psutil stats unavailable: %s", exc)
+            cpu, memory = None, None
+        return {"cpu": cpu, "memory": memory}
+
+    data = await cache.get_or_compute(
+        cache.KEY_SYS_STATS, compute, ttl=settings.cache_system_ttl
+    )
+    return data.get("cpu"), data.get("memory")
 
 
 def _read_system_stats() -> tuple[float, float]:
@@ -54,6 +54,10 @@ def _read_system_stats() -> tuple[float, float]:
 
 @router.get("/stats", response_model=DashboardStats)
 async def dashboard_stats(db: Session = Depends(get_db)) -> DashboardStats:
+    cached = await cache.get_json(cache.key_dashboard("stats"))
+    if cached is not None:
+        return DashboardStats.model_validate(cached)
+
     cameras = list(db.scalars(select(Camera)).all())
     statuses = await status_service.statuses(cameras)
     publishing = await mediamtx.mediamtx.publishing_paths()
@@ -64,7 +68,7 @@ async def dashboard_stats(db: Session = Depends(get_db)) -> DashboardStats:
     online = sum(1 for status in statuses if status.state == "online")
     enabled = total - disabled
 
-    return DashboardStats(
+    result = DashboardStats(
         total=total,
         enabled=enabled,
         online=online,
@@ -74,10 +78,20 @@ async def dashboard_stats(db: Session = Depends(get_db)) -> DashboardStats:
         cpu=cpu,
         memory=memory,
     )
+    await cache.set_json(
+        cache.key_dashboard("stats"),
+        result.model_dump(mode="json"),
+        settings.cache_dashboard_ttl,
+    )
+    return result
 
 
 @router.get("/summary", response_model=DashboardSummary)
 async def dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummary:
+    cached = await cache.get_json(cache.key_dashboard("summary"))
+    if cached is not None:
+        return DashboardSummary.model_validate(cached)
+
     cameras = list(db.scalars(select(Camera)).all())
     statuses = await status_service.statuses(cameras)
 
@@ -94,17 +108,27 @@ async def dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummary:
 
     uptime_pct = round((online / enabled * 100), 1) if enabled > 0 else 0.0
 
-    return DashboardSummary(
+    result = DashboardSummary(
         users=DashboardUsers(total=0, active=0),
         cameras=DashboardCameras(total=total_cameras, stations=unique_stations),
         online=DashboardOnline(count=online, uptime_pct=uptime_pct),
         offline=DashboardOffline(count=offline_count),
         alerts=DashboardAlerts(total=0, critical=0),
     )
+    await cache.set_json(
+        cache.key_dashboard("summary"),
+        result.model_dump(mode="json"),
+        settings.cache_dashboard_ttl,
+    )
+    return result
 
 
 @router.get("/camera-stats", response_model=list[StationCameraStats])
 async def dashboard_camera_stats(db: Session = Depends(get_db)) -> list[StationCameraStats]:
+    cached = await cache.get_json(cache.key_dashboard("camera-stats"))
+    if cached is not None:
+        return [StationCameraStats.model_validate(item) for item in cached]
+
     cameras = list(db.scalars(select(Camera)).all())
     statuses = await status_service.statuses(cameras)
 
@@ -126,4 +150,10 @@ async def dashboard_camera_stats(db: Session = Depends(get_db)) -> list[StationC
             non_working=total - working,
         ))
 
-    return sorted(result, key=lambda s: s.total, reverse=True)
+    result = sorted(result, key=lambda s: s.total, reverse=True)
+    await cache.set_json(
+        cache.key_dashboard("camera-stats"),
+        [s.model_dump(mode="json") for s in result],
+        settings.cache_dashboard_ttl,
+    )
+    return result

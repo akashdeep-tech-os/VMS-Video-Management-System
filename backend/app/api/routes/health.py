@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import socket
 import urllib.request
@@ -7,6 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core import redis as redis_conn
 from app.core.config import settings
 from app.core.database import get_db
 from app.schemas.health import ComponentStatus, HealthResponse
@@ -56,10 +58,21 @@ def _tcp_reachable(host: str, port: int) -> bool:
 
 
 @router.get("/health", response_model=HealthResponse)
-def health(db: Session = Depends(get_db)) -> HealthResponse:
+async def health(db: Session = Depends(get_db)) -> HealthResponse:
     database = _check_database(db)
-    mediamtx = _check_mediamtx()
-    overall = "ok" if database.status == "ok" and mediamtx.status == "ok" else "degraded"
+    # Blocking urllib/TCP probe: keep it off the event loop.
+    mediamtx = await asyncio.to_thread(_check_mediamtx)
+    if not settings.redis_enabled:
+        redis_status = ComponentStatus(status="ok", detail="disabled")
+    elif await redis_conn.ping():
+        redis_status = ComponentStatus(status="ok")
+    else:
+        redis_status = ComponentStatus(status="degraded", detail="Redis unreachable (running fail-open)")
+    overall = (
+        "ok"
+        if database.status == "ok" and mediamtx.status == "ok" and redis_status.status == "ok"
+        else "degraded"
+    )
     return HealthResponse(
         status=overall,
         app_name=settings.app_name,
@@ -67,4 +80,5 @@ def health(db: Session = Depends(get_db)) -> HealthResponse:
         environment=settings.app_env,
         database=database,
         mediamtx=mediamtx,
+        redis=redis_status,
     )

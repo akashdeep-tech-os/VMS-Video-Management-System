@@ -13,6 +13,7 @@ connect to MediaMTX directly over WebRTC (WHEP).
 | Layer     | Technology                                             |
 | --------- | ------------------------------------------------------ |
 | Backend   | FastAPI, SQLAlchemy, Alembic, Pydantic, Uvicorn        |
+| Cache     | Redis (shared cache/coordination; fail-open optional)  |
 | Frontend  | React + Vite, Tailwind CSS, React Router, Axios        |
 | Streaming | MediaMTX (RTSP in → WebRTC/WHEP out), `whip-whep` client |
 | ONVIF     | `onvif-zeep`                                           |
@@ -32,8 +33,8 @@ connect to MediaMTX directly over WebRTC (WHEP).
 ├── backend/
 │   ├── app/
 │   │   ├── main.py           # FastAPI app, CORS, lifespan
-│   │   ├── core/             # config, logging, database
-│   │   ├── api/routes/       # health, cameras, dashboard
+│   │   ├── core/             # config, logging, database, redis, cache
+│   │   ├── api/routes/       # health, cameras, dashboard, auth, users, nvr, playback
 │   │   ├── models/camera.py  # Camera SQLAlchemy model
 │   │   ├── schemas/          # Pydantic schemas
 │   │   └── services/         # onvif, mediamtx, status services
@@ -118,8 +119,11 @@ its MediaMTX path and excludes it from status checks.
 | GET    | `/camera/{id}/status`    | Single camera status                                           |
 | PUT    | `/camera/{id}`           | Update; re-validates + re-registers when connection fields change |
 | DELETE | `/camera/{id}`           | Delete record and remove the MediaMTX path (204)               |
+| POST   | `/auth/login`              | Issue a JWT (rate-limited: 5 failed attempts/min per IP+user) |
+| POST   | `/auth/logout`             | Revoke the presented token                                   |
+| GET    | `/auth/me`                 | Current user (claims cached in Redis)                        |
 | GET    | `/dashboard/stats`       | `{total, enabled, online, offline, disabled, live_streams, cpu, memory}` |
-| GET    | `/health`                | Component health checks                                        |
+| GET    | `/health`                | Component health checks (database / MediaMTX / Redis)        |
 
 Responses include `webrtc_url`, e.g. `http://localhost:8889/cam_1/whep` — the
 browser connects to MediaMTX directly; the backend never relays video.
@@ -183,9 +187,35 @@ Copy `.env.example` to `.env` if it does not exist and adjust values.
 | `MEDIAMTX_RTMP_URL`  | rtmp://localhost:1935    | RTMP endpoint                        |
 | `MEDIAMTX_HLS_URL`   | http://localhost:8888    | HLS endpoint                         |
 | `MEDIAMTX_WEBRTC_URL`| http://localhost:8889    | WebRTC endpoint                      |
+| `REDIS_URL`          | redis://127.0.0.1:6379/0 | Redis connection URL (`127.0.0.1`, not `localhost`, to avoid ::1) |
+| `REDIS_ENABLED`      | true                     | Set `false` to run without Redis     |
 
 Backend relative paths (`LOG_DIR`, `DATABASE_URL`) resolve against the
 `backend/` directory, since Uvicorn and Alembic run from there.
+
+## Redis
+
+Redis is an **optional, fail-open** layer: when it is disabled or
+unreachable the API keeps working using in-process fallbacks (single-worker
+mode, exactly the pre-Redis behaviour). **Multi-worker deployments must run
+Redis** so all workers share:
+
+| Data in Redis                                  | TTL   | Purpose |
+| ---------------------------------------------- | ----- | ------- |
+| Camera ONVIF reachability (`vms:status:cam:*`)  | 15 s  | One TCP probe per camera per TTL, shared across workers (single-flight lock) |
+| MediaMTX path list (`vms:mtx:paths`)           | 10 s  | Shared path/publishing cache, invalidated on register/remove |
+| psutil stats (`vms:sys:stats`, `vms:sys:health`)| 5 s   | CPU/memory/disk shared by dashboard + system health |
+| Dashboard responses (`vms:cache:dashboard:*`)  | 10 s  | Full JSON of `/dashboard/stats|summary|camera-stats` |
+| Camera list (`vms:cache:cameras:list`)         | 60 s  | `GET /cameras` response; invalidated on every camera/NVR mutation |
+| User claims (`vms:user:{id}`)                  | 60 s  | Avoids a DB read per authenticated request; invalidated on user changes |
+| Token revocation / cutoff (`vms:auth:*`)       | ≤12 h | Logout revocation + password/role-change session kill |
+| Login rate window (`vms:rl:login:*`)           | 60 s  | 5 failed login attempts per IP+username |
+| Playback registry (`vms:playback:active`)      | 12 h  | Shared (user, camera) → MediaMTX path registry with sliding expiry |
+
+The primary database (`cameras`, `nvrs`, `users`) remains the single source
+of truth; Redis never stores credentials or media. All keys use the `vms:`
+prefix. Cache invalidation is write-through on every mutation, with TTLs as
+the safety net.
 
 ## Database migrations
 
@@ -208,6 +238,7 @@ and `LOG_DIR`. Uvicorn access/error logs are routed through the same setup.
 | Frontend (Vite)  | http://localhost:5173                |
 | Backend API      | http://localhost:8000                |
 | API docs (Swagger)| http://localhost:8000/docs          |
+| Redis            | redis://127.0.0.1:6379 (localhost-only publish in Docker) |
 | RTSP             | rtsp://localhost:8554                |
 | RTMP             | rtmp://localhost:1935                |
 | HLS              | http://localhost:8888                |

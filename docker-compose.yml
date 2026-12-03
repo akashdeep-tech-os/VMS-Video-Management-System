@@ -41,13 +41,47 @@ services:
       # browser machine — use http://<linux-host-ip>:8889 for remote access)
       MEDIAMTX_HLS_URL: ${MEDIAMTX_HLS_URL:-http://localhost:8888}
       MEDIAMTX_WEBRTC_URL: ${MEDIAMTX_WEBRTC_URL:-http://localhost:8889}
+      # Shared cache / coordination (fail-open when unreachable)
+      REDIS_URL: redis://redis:6379/0
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
     volumes:
       - backend-data:/data
     ports:
       # Exposed for direct Swagger docs / debugging (UI normally uses nginx /api)
       - "${BACKEND_PORT:-8080}:8080"
     depends_on:
-      - mediamtx
+      mediamtx:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    networks:
+      - vms
+
+  redis:
+    # Shared cache across backend workers: camera status, dashboard responses,
+    # playback registry, auth revocation. Internal only - never published.
+    image: redis:7-alpine
+    container_name: surakshit-vms-redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    command:
+      - redis-server
+      - --maxmemory
+      - 128mb
+      # Every key has a TTL, so eviction only ever drops expirable cache data.
+      - --maxmemory-policy
+      - volatile-ttl
+      - --appendonly
+      - "no"
+    ports:
+      # Localhost-only so a host-run dev backend (redis://localhost:6379)
+      # can reach it; never exposed to the LAN. The compose backend uses the
+      # internal network DNS (redis:6379) and ignores this mapping.
+      - "127.0.0.1:6379:6379"
     networks:
       - vms
 

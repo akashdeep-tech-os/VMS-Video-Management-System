@@ -10,10 +10,10 @@ video, it only manages stream paths.
 """
 
 import logging
-import time
 
 import httpx
 
+from app.core import cache
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -48,30 +48,38 @@ def mobile_webrtc_url(camera_id: int) -> str:
 class MediaMTXClient:
     def __init__(self) -> None:
         self._client = httpx.AsyncClient(base_url=settings.mediamtx_api_url, timeout=5.0)
-        self._paths_cache: tuple[float, dict[str, dict]] | None = None
-        self._cache_ttl = 10.0
+        # Last good mapping: stale fallback when both Redis and MediaMTX fail.
+        self._last_good: dict[str, dict] = {}
 
     async def close(self) -> None:
         await self._client.aclose()
 
-    def _invalidate(self) -> None:
-        self._paths_cache = None
+    async def _invalidate(self) -> None:
+        """Drop the shared cache so every worker re-fetches on next read."""
+        await cache.delete(cache.KEY_MTX_PATHS)
 
     async def _list_paths(self) -> dict[str, dict]:
-        """Cache of name -> raw path info, refreshed every few seconds."""
-        now = time.monotonic()
-        if self._paths_cache and now - self._paths_cache[0] < self._cache_ttl:
-            return self._paths_cache[1]
-        try:
+        """Shared (Redis) cache of name -> raw path info, refreshed every ~10 s."""
+        cached = await cache.get_json(cache.KEY_MTX_PATHS)
+        if cached is not None:
+            self._last_good = cached
+            return cached  # type: ignore[no-any-return]
+
+        async def fetch() -> dict[str, dict]:
             response = await self._client.get("/v3/paths/list")
             response.raise_for_status()
             items = response.json().get("items", [])
-            mapping = {item.get("name"): item for item in items if item.get("name")}
-            self._paths_cache = (now, mapping)
-            return mapping
+            return {item.get("name"): item for item in items if item.get("name")}
+
+        try:
+            mapping = await cache.get_or_compute(
+                cache.KEY_MTX_PATHS, fetch, ttl=settings.cache_mediamtx_ttl
+            )
         except httpx.HTTPError as exc:
             logger.warning("MediaMTX paths list failed: %s", exc)
-            return self._paths_cache[1] if self._paths_cache else {}
+            return self._last_good
+        self._last_good = mapping
+        return mapping  # type: ignore[no-any-return]
 
     @staticmethod
     def _is_publishing(path_info: dict) -> bool:
@@ -133,7 +141,7 @@ class MediaMTXClient:
                 },
             )
             response.raise_for_status()
-            self._invalidate()
+            await self._invalidate()
             logger.info("Registered MediaMTX path %s -> %s", name, source_url)
             return True
         except httpx.HTTPError as exc:
@@ -145,7 +153,7 @@ class MediaMTXClient:
             response = await self._client.delete(f"/v3/config/paths/delete/{name}")
             if response.status_code not in (200, 404):
                 response.raise_for_status()
-            self._invalidate()
+            await self._invalidate()
             return True
         except httpx.HTTPError as exc:
             logger.error("Failed to remove MediaMTX path %s: %s", name, exc)

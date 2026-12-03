@@ -37,6 +37,22 @@ class Settings(BaseSettings):
     bootstrap_admin_username: str = "admin"
     bootstrap_admin_password: str = "admin123"
 
+    # --- Redis (shared cache / coordination across workers) ------------------
+    # Fail-open: when disabled or unreachable the API keeps working using the
+    # legacy in-process fallbacks. Multi-worker deployments must run Redis.
+    # Use 127.0.0.1 (not "localhost"): on Windows localhost also resolves to
+    # ::1, and Docker's published port is IPv4-only -> connection timeout.
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    redis_enabled: bool = True
+
+    # Cache TTLs (seconds)
+    cache_status_ttl: int = 15        # ONVIF reachability probes
+    cache_mediamtx_ttl: int = 10      # MediaMTX path list
+    cache_system_ttl: int = 5         # psutil CPU/memory/disk
+    cache_dashboard_ttl: int = 10     # dashboard aggregate responses
+    cache_cameras_ttl: int = 60       # GET /cameras response
+    cache_user_ttl: int = 60          # authenticated user claims
+
     mediamtx_api_url: str = "http://localhost:9997"
     mediamtx_rtsp_url: str = "rtsp://localhost:8554"
     mediamtx_rtmp_url: str = "rtmp://localhost:1935"

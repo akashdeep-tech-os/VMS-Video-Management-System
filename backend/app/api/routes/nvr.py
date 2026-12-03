@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import cache
 from app.core.database import get_db
 from app.models.camera import Camera
 from app.models.nvr import NVR
@@ -13,6 +14,7 @@ from app.schemas.nvr import NVRCreate, NVRDiscoverRequest, NVRRead, NVRUpdate
 from app.services import mediamtx
 from app.services.onvif import build_rtsp_url
 from app.services.playback_urls import normalize_brand
+from app.services.status import status_service
 
 logger = logging.getLogger(__name__)
 
@@ -397,6 +399,7 @@ async def discover_cameras_id_less(
         is_nvr=nvr_body.is_nvr,
     )
     db.commit()
+    await cache.invalidate_camera_caches()
 
     return DiscoverResponse(
         nvr_id=nvr.id,
@@ -420,7 +423,7 @@ def get_nvr(nvr_id: int, db: Session = Depends(get_db)) -> NVR:
 
 
 @router.patch("/{nvr_id}", response_model=NVRRead)
-def update_nvr(nvr_id: int, payload: NVRUpdate, db: Session = Depends(get_db)) -> NVR:
+async def update_nvr(nvr_id: int, payload: NVRUpdate, db: Session = Depends(get_db)) -> NVR:
     nvr = db.get(NVR, nvr_id)
     if nvr is None:
         raise HTTPException(status_code=404, detail="NVR not found")
@@ -448,6 +451,9 @@ def update_nvr(nvr_id: int, payload: NVRUpdate, db: Session = Depends(get_db)) -
 
     db.commit()
     db.refresh(nvr)
+    if new_name:
+        # Channel names changed: drop the cached camera list / dashboards.
+        await cache.invalidate_camera_caches()
     return nvr
 
 
@@ -457,13 +463,18 @@ async def delete_nvr(nvr_id: int, db: Session = Depends(get_db)) -> None:
     if nvr is None:
         raise HTTPException(status_code=404, detail="NVR not found")
     # Also delete the cameras registered under this NVR.
+    removed_ids = []
     for cam in db.scalars(_owned_cameras_stmt(nvr)).all():
         await mediamtx.mediamtx.remove_path(mediamtx.path_name(cam.id))
         await mediamtx.mediamtx.remove_path(mediamtx.sub_path_name(cam.id))
         await mediamtx.mediamtx.remove_path(mediamtx.mobile_path_name(cam.id))
+        removed_ids.append(cam.id)
         db.delete(cam)
     db.delete(nvr)
     db.commit()
+    await cache.invalidate_camera_caches()
+    for cam_id in removed_ids:
+        await status_service.invalidate(cam_id)
 
 
 @router.get("/{nvr_id}/channels", response_model=list[dict])
@@ -539,6 +550,7 @@ async def discover_nvr_cameras(
         num_channels=num_channels,
     )
     db.commit()
+    await cache.invalidate_camera_caches()
 
     return DiscoverResponse(
         nvr_id=nvr.id,

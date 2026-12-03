@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import time
+import uuid
 
 from app.core.config import settings
 
@@ -59,6 +60,7 @@ def create_access_token(*, user_id: int, username: str, role: str) -> str:
         "sub": username,
         "uid": user_id,
         "role": role,
+        "jti": uuid.uuid4().hex,  # unique token id -> revocable via Redis
         "iat": issued_at,
         "exp": issued_at + settings.auth_token_ttl_seconds,
     }
