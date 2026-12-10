@@ -109,6 +109,9 @@ app.add_middleware(
 )
 
 app.include_router(health.router, prefix="/api/v1")
+# Alias: probes/monitors hit GET /health directly (README lists it), but the
+# router above only serves it under /api/v1 — without this it 404s.
+app.include_router(health.router)
 app.include_router(cameras.router, prefix="/api/v1")
 app.include_router(nvr.router, prefix="/api/v1")
 app.include_router(dashboard.router, prefix="/api/v1")
