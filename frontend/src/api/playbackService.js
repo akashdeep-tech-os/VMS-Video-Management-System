@@ -5,8 +5,17 @@
 // that apiClient stores.
 import { getToken } from "./apiClient";
 
+// Same base URL resolution as apiClient.js. The playback calls used to fall
+// back straight to "http://localhost:8000/api/v1", which broke every playback
+// request in Docker/production: the frontend is served by nginx with
+// VITE_API_BASE_URL=/api/v1, so start/seek/stop/download went to the viewer's
+// own machine (nothing listening on 8000) and the NVR was never asked for the
+// recording. Resolve in order: explicit playback override -> the API base the
+// rest of the app uses -> local dev default.
 const PLAYBACK_BASE =
-  import.meta.env.VITE_PLAYBACK_API_BASE_URL || "http://localhost:8000/api/v1";
+  import.meta.env.VITE_PLAYBACK_API_BASE_URL ||
+  import.meta.env.VITE_API_BASE_URL ||
+  "http://localhost:8000/api/v1";
 
 const HLS_BASE =
   import.meta.env.VITE_MEDIAMTX_HLS_BASE_URL || "http://localhost:8888";
@@ -114,6 +123,17 @@ const playbackService = {
   hlsUrlFromPath(mediaMtxPath) {
     if (!mediaMtxPath) return null;
     return `${HLS_BASE}/${mediaMtxPath}/index.m3u8`;
+  },
+
+  /**
+   * Player URL for a playback response. Prefer the URL the backend hands back
+   * (it is built from MEDIAMTX_WEBRTC_URL, the same value live view uses, so a
+   * remote browser gets the server's address instead of its own localhost);
+   * fall back to composing it from the local env when the backend omits it.
+   */
+  streamUrlFromResponse(resp, mediaMtxPath) {
+    if (resp?.webrtcUrl) return resp.webrtcUrl;
+    return playbackService.webrtcUrlFromPath(mediaMtxPath);
   },
 
   /**

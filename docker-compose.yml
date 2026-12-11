@@ -47,8 +47,12 @@ services:
     volumes:
       - backend-data:/data
     ports:
-      # Exposed for direct Swagger docs / debugging (UI normally uses nginx /api)
-      - "${BACKEND_PORT:-8080}:8080"
+      # Exposed for direct Swagger docs / debugging (UI normally uses nginx /api).
+      # Host side defaults to 8081: 8080 is a very common port and another
+      # container already holding it aborts this one with
+      # "Bind for 0.0.0.0:8080 failed: port is already allocated".
+      # Container-side stays 8080 (nginx proxies to edge-server:8080).
+      - "${BACKEND_PORT:-8081}:8080"
     depends_on:
       mediamtx:
         condition: service_started

@@ -198,7 +198,7 @@ export function PlaybackProvider({ children }) {
       const path = resp.mediaMtxPath;
       setActivePath(path);
       activePathRef.current = path;
-      setStreamUrl(playbackService.webrtcUrlFromPath(path));
+      setStreamUrl(playbackService.streamUrlFromResponse(resp, path));
       setPlaybackDate(ymd);
       setPlaybackWindow({
         start: hmsToSeconds(resp.startTime || time),
@@ -239,7 +239,7 @@ export function PlaybackProvider({ children }) {
       const path = resp.mediaMtxPath;
       setActivePath(path);
       activePathRef.current = path;
-      setStreamUrl(playbackService.webrtcUrlFromPath(path));
+      setStreamUrl(playbackService.streamUrlFromResponse(resp, path));
       setCurrentTime(hmsToSeconds(resp.startTime || time));
       // Grow-only union: scrubbing outside the searched window widens the
       // timeline band so the playhead always sits inside it; scrubbing back

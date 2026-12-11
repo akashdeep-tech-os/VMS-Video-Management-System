@@ -30,7 +30,7 @@ This guide takes you from a fresh Linux machine (Ubuntu 22.04/24.04/Debian) to a
 | Container | Image base | Role | Host ports |
 |---|---|---|---|
 | `surakshit-vms-frontend` | `nginx:alpine` (after Node build) | Serves the React SPA, reverse-proxies `/api` → backend | **80** |
-| `edge-server` | `python:3.12-slim` + ffmpeg | FastAPI backend, SQLite DB, Alembic migrations | **8080** (docs/debug) |
+| `edge-server` | `python:3.12-slim` + ffmpeg | FastAPI backend, SQLite DB, Alembic migrations | **8081** (docs/debug; container port stays 8080) |
 | `surakshit-vms-mediamtx` | `bluenviron/mediamtx:1.19.3` | RTSP→WebRTC gateway | **8554, 1935, 8889/tcp+udp, 8189/udp, 9997, 9998, 8002-8003/udp** |
 
 **Key design points**
@@ -119,7 +119,9 @@ cp .env.example .env 2>/dev/null || nano .env   # create it manually if no examp
 FRONTEND_PORT=80
 
 # Host port for direct backend access (Swagger at /docs)
-BACKEND_PORT=8080
+# 8081 on purpose: 8080 is usually taken by something else, and a taken port
+# aborts `edge-server` with "Bind for 0.0.0.0:8080 failed: port is already allocated".
+BACKEND_PORT=8081
 
 # --- Security (CHANGE THESE) ---
 AUTH_SECRET_KEY=put-a-long-random-string-here
@@ -180,7 +182,7 @@ Expected output:
 
 ```
 NAME                          STATUS         PORTS
-edge-server                   Up ...         0.0.0.0:8080->8080/tcp
+edge-server                   Up ...         0.0.0.0:8081->8080/tcp
 surakshit-vms-frontend        Up ...         0.0.0.0:80->80/tcp
 surakshit-vms-mediamtx        Up ...         0.0.0.0:8554->8554/tcp, ...8889->8889/tcp+udp...
 ```
@@ -193,7 +195,7 @@ surakshit-vms-mediamtx        Up ...         0.0.0.0:8554->8554/tcp, ...8889->88
 |---|---|
 | On the server itself | `http://localhost` |
 | From any PC/phone on the LAN | `http://<SERVER_IP>` |
-| Backend Swagger docs | `http://<SERVER_IP>:8080/docs` |
+| Backend Swagger docs | `http://<SERVER_IP>:8081/docs` |
 | MediaMTX metrics | `http://<SERVER_IP>:9998` |
 
 Login: **admin / admin123** (or whatever you set in `.env`) — change the password immediately in the UI.
@@ -204,7 +206,7 @@ Login: **admin / admin123** (or whatever you set in `.env`) — change the passw
 
 ```bash
 sudo ufw allow 80/tcp        # web UI
-sudo ufw allow 8080/tcp      # API docs (optional — can remove after setup)
+sudo ufw allow 8081/tcp      # API docs (optional — can remove after setup)
 sudo ufw allow 8554/tcp      # RTSP
 sudo ufw allow 1935/tcp      # RTMP
 sudo ufw allow 8889/tcp      # WebRTC signaling (WHEP)
@@ -215,9 +217,9 @@ sudo ufw allow 9998/tcp      # metrics
 sudo ufw enable
 ```
 
-Restrict 8080/9997/9998 to your LAN if the server is exposed:
+Restrict 8081/9997/9998 to your LAN if the server is exposed:
 ```bash
-sudo ufw allow from 192.168.0.0/24 to any port 8080 proto tcp
+sudo ufw allow from 192.168.0.0/24 to any port 8081 proto tcp
 ```
 
 ---
@@ -288,7 +290,7 @@ curl -I http://localhost
 curl http://localhost/api/v1/health
 
 # Backend reachable directly
-curl http://localhost:8080/api/v1/health
+curl http://localhost:8081/api/v1/health
 
 # MediaMTX control API
 curl http://localhost:9997/v3/paths/list
@@ -308,7 +310,7 @@ All four should return HTTP 200 / JSON.
 | Live video won't play from another PC | Set `MEDIAMTX_WEBRTC_URL=http://<SERVER_IP>:8889` in `.env`, then `docker compose up -d`. Also open UDP 8889 and 8189 in the firewall. |
 | Backend can't add a camera (ONVIF/RTSP timeout) | The camera IP must be reachable **from the server**: `ping <camera-ip>`, `ffprobe rtsp://user:pass@<camera-ip>:554/...`. Check camera and server are on the same network/VLAN. |
 | `edge-server` container name conflict | The compose project already uses it. Stop other stacks that define a container named `edge-server`. |
-| Port already in use (`bind: address already in use`) | Change the host side in `.env` (`FRONTEND_PORT=8081`, `BACKEND_PORT=8081`) or find the culprit: `sudo ss -ltnp \| grep :80`. |
+| Port already in use (`Bind for 0.0.0.0:8080 failed: port is already allocated` / `bind: address already in use`) | Another container or process holds the host port. Set a free one in `.env` (`FRONTEND_PORT`, `BACKEND_PORT`, default `8081`) and `docker compose up -d`. Find the culprit: `docker ps --format '{{.Names}} {{.Ports}}'` or `sudo ss -ltnp \| grep :80`. |
 | Want a completely fresh start | `docker compose down -v` (deletes the DB) then `docker compose up -d --build`. |
 | Disk filling up with old images | `docker image prune -a` (removes unused images — rebuild afterwards). |
 
@@ -318,7 +320,7 @@ All four should return HTTP 200 / JSON.
 
 - [ ] Change `BOOTSTRAP_ADMIN_PASSWORD` and log in to change it again in the UI.
 - [ ] Set a long random `AUTH_SECRET_KEY` (e.g. `openssl rand -hex 32`).
-- [ ] Do not expose ports **8080, 9997, 9998** to the internet — firewall them to your LAN only.
+- [ ] Do not expose ports **8081, 9997, 9998** to the internet — firewall them to your LAN only.
 - [ ] Only ports **80** (and **8889** for WebRTC) should face untrusted networks.
 - [ ] Keep `.env` out of version control (already gitignored — do not `git add -f` it).
 - [ ] Cameras should sit on a segmented VLAN with credentials unique to the VMS.
