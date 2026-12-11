@@ -46,12 +46,20 @@ class Settings(BaseSettings):
     redis_enabled: bool = True
 
     # Cache TTLs (seconds)
-    cache_status_ttl: int = 15        # ONVIF reachability probes
+    cache_status_ttl: int = 15        # ONVIF reachability probes (freshness window)
     cache_mediamtx_ttl: int = 10      # MediaMTX path list
     cache_system_ttl: int = 5         # psutil CPU/memory/disk
     cache_dashboard_ttl: int = 10     # dashboard aggregate responses
     cache_cameras_ttl: int = 60       # GET /cameras response
     cache_user_ttl: int = 60          # authenticated user claims
+
+    # Background camera health monitoring: TCP probes run in a background
+    # task (started with the app lifespan); API handlers only read the
+    # precomputed statuses from Redis and never touch the camera network.
+    status_monitor_interval: float = 15.0        # seconds between probe cycles
+    status_monitor_concurrency: int = 20         # max concurrent TCP probes per cycle
+    status_monitor_stagger_seconds: float = 0.1  # base spacing between probe starts
+    status_monitor_jitter_seconds: float = 0.5   # random extra spacing per probe start
 
     mediamtx_api_url: str = "http://localhost:9997"
     mediamtx_rtsp_url: str = "rtsp://localhost:8554"

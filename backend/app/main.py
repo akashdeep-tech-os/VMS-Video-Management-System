@@ -15,6 +15,7 @@ from app.core.redis import close_redis, init_redis
 from app.models.camera import Camera
 from app.services import mediamtx
 from app.services.onvif import build_rtsp_url, derive_mobile_path, derive_sub_path
+from app.services.status import status_monitor
 
 setup_logging()
 
@@ -87,7 +88,11 @@ async def lifespan(app: FastAPI):
     await _reregister_all_cameras()
     # stream_state was rewritten above: drop any stale camera/dashboard caches.
     await cache.invalidate_camera_caches()
+    # Camera TCP health checks run in the background from here on; the
+    # status/dashboard endpoints only read the precomputed results.
+    status_monitor.start()
     yield
+    await status_monitor.stop()
     await mediamtx.mediamtx.close()
     await close_redis()
     logger.info("Shutting down %s", settings.app_name)
