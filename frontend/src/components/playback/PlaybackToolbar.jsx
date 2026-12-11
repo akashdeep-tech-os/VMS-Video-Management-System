@@ -18,6 +18,38 @@ import {
 } from "react-icons/fa";
 import { usePlayback } from "../../context/PlaybackContext";
 
+// Toolbar button.
+//
+// This MUST stay at module scope. Declared inside PlaybackToolbar it got a new
+// function identity on every render, and PlaybackToolbar re-renders 4x/second
+// while the timeline clock ticks (PlaybackContext.setCurrentTime). React then
+// treated each <button> as a DIFFERENT component type and replaced its DOM node
+// on every tick - the element under the cursor was destroyed and recreated
+// continuously, which restarts its CSS transition and makes the hover
+// highlight flicker. It also silently dropped focus and reset the title
+// tooltip timer.
+//
+// Padding is expressed as a responsive class (p-2.5 below 768px, p-2 above)
+// rather than reading the parent's isMobile state, so the button needs no
+// closure over component state.
+function ToolBtn({ onClick, children, title, active, disabled }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      disabled={disabled}
+      className={`rounded-lg p-2.5 md:p-2 transition-colors duration-150 ${
+        active
+          ? "bg-[var(--primary-color)] text-white shadow-md"
+          : "text-[var(--text-muted)] hover:text-[var(--text-dark)] hover:bg-[var(--hover-bg)]"
+      } ${disabled ? "opacity-30 cursor-not-allowed" : ""}`}
+    >
+      {children}
+    </button>
+  );
+}
+
 function PlaybackToolbar() {
   const {
     isPlaying,
@@ -74,36 +106,6 @@ function PlaybackToolbar() {
     }
   };
 
-  const ToolBtn = ({
-    onClick,
-    children,
-    title,
-    active,
-    disabled,
-    mobileOnly,
-    desktopOnly,
-  }) => {
-    if (mobileOnly && !isMobile) return null;
-    if (desktopOnly && isMobile) return null;
-
-    return (
-      <button
-        onClick={onClick}
-        title={title}
-        disabled={disabled}
-        className={`rounded-lg transition-all duration-200 ${
-          isMobile ? "p-2.5" : "p-2"
-        } ${
-          active
-            ? "bg-[var(--primary-color)] text-white shadow-md"
-            : "text-[var(--text-muted)] hover:text-[var(--text-dark)] hover:bg-[var(--hover-bg)]"
-        } ${disabled ? "opacity-30 cursor-not-allowed" : ""}`}
-      >
-        {children}
-      </button>
-    );
-  };
-
   const getSpeedLabel = () => {
     if (isRewinding) return `${Math.abs(rewindSpeed)}x`;
     if (playbackSpeed !== 1 || isPlaying) return `${playbackSpeed}x`;
@@ -130,12 +132,12 @@ function PlaybackToolbar() {
 
           {/* Main Playback Controls */}
           <div className="flex items-center gap-0.5">
-            <ToolBtn onClick={stepBackward} title="Previous Frame" mobileOnly>
+            <ToolBtn onClick={stepBackward} title="Previous Frame">
               <FaStepBackward size={12} />
             </ToolBtn>
 
             {!isNvrConnected && (
-              <ToolBtn onClick={rewind} title="Rewind" mobileOnly>
+              <ToolBtn onClick={rewind} title="Rewind">
                 <FaFastBackward size={12} />
               </ToolBtn>
             )}
@@ -153,12 +155,12 @@ function PlaybackToolbar() {
             </ToolBtn>
 
             {!isNvrConnected && (
-              <ToolBtn onClick={fastForward} title="Fast Forward" mobileOnly>
+              <ToolBtn onClick={fastForward} title="Fast Forward">
                 <FaFastForward size={12} />
               </ToolBtn>
             )}
 
-            <ToolBtn onClick={stepForward} title="Next Frame" mobileOnly>
+            <ToolBtn onClick={stepForward} title="Next Frame">
               <FaStepForward size={12} />
             </ToolBtn>
           </div>
