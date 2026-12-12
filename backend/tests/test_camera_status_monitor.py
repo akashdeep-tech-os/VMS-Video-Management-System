@@ -452,7 +452,9 @@ class MonitorLifecycleTests(StatusTestCase):
             ), mock.patch.object(
                 main_module, "ensure_bootstrap_admin"
             ), mock.patch.object(
-                main_module, "_reregister_all_cameras", new=mock.AsyncMock()
+                main_module.registration_job, "start", new=mock.MagicMock()
+            ), mock.patch.object(
+                main_module.registration_job, "stop", new=mock.AsyncMock()
             ), mock.patch.object(
                 main_module, "close_redis", new=mock.AsyncMock()
             ), mock.patch.object(

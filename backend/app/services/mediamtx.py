@@ -113,7 +113,9 @@ class MediaMTXClient:
         info = (await self._list_paths()).get(name)
         return bool(info) and self._is_publishing(info)
 
-    async def add_path(self, name: str, source_url: str) -> bool:
+    async def add_path(
+        self, name: str, source_url: str, *, invalidate_cache: bool = True
+    ) -> bool:
         """Register or update an RTSP pull source with MediaMTX.
 
         ``sourceOnDemand`` keeps the source stopped until a viewer connects
@@ -123,6 +125,10 @@ class MediaMTXClient:
         discovery and the startup re-registration sweep hit paths that already
         exist; ``add`` answers those with 400 "path already exists", which would
         park every healthy channel in the ``error`` state.
+
+        Set ``invalidate_cache=False`` when registering many paths in a batch
+        (e.g. the startup reconciliation sweep) and invalidate the shared path
+        list cache once afterwards instead of once per path.
         """
         try:
             response = await self._client.post(
@@ -141,12 +147,21 @@ class MediaMTXClient:
                 },
             )
             response.raise_for_status()
-            await self._invalidate()
+            if invalidate_cache:
+                await self._invalidate()
             logger.info("Registered MediaMTX path %s -> %s", name, source_url)
             return True
         except httpx.HTTPError as exc:
             logger.error("Failed to register MediaMTX path %s: %s", name, exc)
             return False
+
+    async def list_paths(self) -> dict[str, dict]:
+        """Current MediaMTX path name -> info mapping (shared cache)."""
+        return await self._list_paths()
+
+    async def invalidate_paths_cache(self) -> None:
+        """Drop the shared path-list cache so the next read re-fetches."""
+        await self._invalidate()
 
     async def remove_path(self, name: str) -> bool:
         try:

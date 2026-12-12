@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     mediamtx_hls_url: str = "http://localhost:8888"
     mediamtx_webrtc_url: str = "http://localhost:8889"
 
+    # Background MediaMTX path reconciliation. Runs after the app starts serving
+    # traffic so a restart never blocks the API on fleet-wide re-registration.
+    media_mtx_register_concurrency: int = 16   # max concurrent add_path calls
+    media_mtx_register_interval: float = 60.0  # seconds between sweeps
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

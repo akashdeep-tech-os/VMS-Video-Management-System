@@ -150,15 +150,30 @@ def _find_channel_row(db: Session, nvr: NVR, channel: int) -> Camera | None:
     ).first()
 
 
-def _assert_name_available(db: Session, name: str, nvr_id: int | None) -> None:
-    """Reject a device name already used by a *different* recorder.
+def _assert_name_available(
+    db: Session,
+    name: str,
+    nvr_id: int | None,
+    *,
+    ip_address: str | None = None,
+    port: int | None = None,
+    rtsp_port: int | None = None,
+) -> None:
+    """Reject a device name already used by the *same* recorder endpoint.
 
-    Without this, two NVRs sharing a name regenerate identical channel labels
-    and the device table fills with indistinguishable rows.
+    Two NVRs behind one public IP on different forwarded ports are different
+    devices and may share a name; only a name collision at the same endpoint
+    (IP + port + RTSP port) is a real duplicate.
     """
     stmt = select(NVR).where(NVR.name == name)
     if nvr_id is not None:
         stmt = stmt.where(NVR.id != nvr_id)
+    if ip_address is not None and port is not None and rtsp_port is not None:
+        stmt = stmt.where(
+            NVR.ip_address == ip_address,
+            NVR.port == port,
+            NVR.rtsp_port == rtsp_port,
+        )
     clash = db.scalars(stmt).first()
     if clash is not None:
         raise HTTPException(
@@ -274,7 +289,14 @@ def list_nvrs(db: Session = Depends(get_db)) -> list[NVR]:
 
 @router.post("", response_model=NVRRead, status_code=201)
 def create_nvr(payload: NVRCreate, db: Session = Depends(get_db)) -> NVR:
-    _assert_name_available(db, payload.name, None)
+    _assert_name_available(
+        db,
+        payload.name,
+        None,
+        ip_address=payload.ip_address,
+        port=payload.port,
+        rtsp_port=payload.rtsp_port,
+    )
     nvr = NVR(
         name=payload.name,
         ip_address=payload.ip_address,
@@ -349,7 +371,14 @@ async def discover_cameras_id_less(
         or nvr_body.brand_name
         or "NVR"
     )[:NAME_MAX]
-    _assert_name_available(db, device_name, nvr.id if nvr is not None else None)
+    _assert_name_available(
+        db,
+        device_name,
+        nvr.id if nvr is not None else None,
+        ip_address=ip,
+        port=onvif_port,
+        rtsp_port=rtsp_port,
+    )
 
     if preview:
         # Dry run: validate and report, but register nothing. nvr_id is 0 when
