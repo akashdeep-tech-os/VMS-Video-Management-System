@@ -13,6 +13,11 @@ function CameraTable({
   toggleSelectAll,
   onRowDetailsClick,
   activeDetailCamera,
+  // Serial numbers are derived from the row's position in the CURRENT list,
+  // never from the database id (ids leave gaps after a delete). When the table
+  // is paginated, the parent passes the offset of the first row on the page so
+  // numbering stays continuous across pages (page 1: 1..N, page 2: N+1..2N).
+  startIndex = 0,
 }) {
   const departments = useMemo(() => {
     const saved = localStorage.getItem("vms_departments");
@@ -47,7 +52,7 @@ function CameraTable({
               />
             </th>
             <th className="w-[80px] border border-[var(--border-color)] px-4 py-2.5 text-left font-semibold">
-              ID
+              S. NO.
             </th>
             <th className="border border-[var(--border-color)] px-4 py-2.5 text-left font-semibold">
               DEVICE NAME
@@ -67,7 +72,7 @@ function CameraTable({
         <tbody>
           {cameras.length === 0 ? (
             <tr>
-              <td colSpan={9} className="border border-[var(--border-color)]">
+              <td colSpan={6} className="border border-[var(--border-color)]">
                 <div className="flex flex-col items-center justify-center text-[var(--text-muted)] py-16">
                   <div className="w-16 h-16 rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center mb-3">
                     <svg
@@ -95,7 +100,7 @@ function CameraTable({
               </td>
             </tr>
           ) : (
-            cameras.map((cam) => {
+            cameras.map((cam, index) => {
               const isSliderOpenForThisCam = activeDetailCamera?.id === cam.id;
               const deptName = getDepartmentForGroup(cam.group);
 
@@ -117,7 +122,7 @@ function CameraTable({
                     />
                   </td>
                   <td className="border border-[var(--border-color)] px-4 py-2 text-sm font-mono text-left">
-                    {cam.id}
+                    {startIndex + index + 1}
                   </td>
                   <td className="border border-[var(--border-color)] px-4 py-2 text-sm truncate text-left">
                     {cam.name}

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.routes.cameras import CAMERA_ORDER
 from app.core import cache
 from app.core.database import get_db
 from app.core.deps import ensure_self_or_admin, get_current_user, require_admin
@@ -257,13 +258,21 @@ def accessible_cameras(
         raise HTTPException(status_code=404, detail="Unknown right")
 
     # Admins see everything; everyone else is scoped by their channel grants.
+    # CAMERA_ORDER (nvr_id, channel, name) — the same ordering /cameras and
+    # /cameras/tree use: ordering by name alone puts "X-Ch-10" between
+    # "X-Ch-1" and "X-Ch-2", which scrambled the Live Monitoring / Playback
+    # sidebars.
     if target.role != ROLE_ADMIN:
         if not target.holds_right(ui_id):
             return []
         granted = (target.channel_rights or {}).get(ui_id)
         if granted is None:
             # Right granted without an explicit camera list -> all cameras.
-            cameras = list(db.scalars(select(Camera).where(Camera.enabled == True)).all())  # noqa: E712
+            cameras = list(
+                db.scalars(
+                    select(Camera).where(Camera.enabled == True).order_by(*CAMERA_ORDER)  # noqa: E712
+                ).all()
+            )
         else:
             if not granted:
                 return []
@@ -271,12 +280,14 @@ def accessible_cameras(
                 db.scalars(
                     select(Camera)
                     .where(Camera.id.in_(granted), Camera.enabled == True)  # noqa: E712
-                    .order_by(Camera.name)
+                    .order_by(*CAMERA_ORDER)
                 ).all()
             )
     else:
         cameras = list(
-            db.scalars(select(Camera).where(Camera.enabled == True).order_by(Camera.name)).all()  # noqa: E712
+            db.scalars(
+                select(Camera).where(Camera.enabled == True).order_by(*CAMERA_ORDER)  # noqa: E712
+            ).all()
         )
 
     return [

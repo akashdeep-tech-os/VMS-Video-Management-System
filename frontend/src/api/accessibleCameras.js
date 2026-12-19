@@ -2,6 +2,7 @@
 // Monitoring and Playback sidebars. Resolves the right's id from the rights
 // catalog by name, then fetches GET /users/{id}/accessible-cameras?right_id=.
 import userService, { currentUserId } from "./userService";
+import { sortCameraNames } from "../utils/cameraOrder";
 
 // Right names (rights_name in the backend rights catalog) whose accessible
 // camera trees drive the video sidebars. These must match the canonical set in
@@ -11,7 +12,9 @@ export const RIGHT_LIVE_MONITORING = "LIVE_MONITORING";
 export const RIGHT_PLAYBACK = "PLAYBACK";
 
 // Convert the backend response (either flat camera list or station tree) into
-// a flat { cameras, meta } shape the sidebar consumes.
+// a flat { cameras, meta } shape the sidebar consumes. The camera list is
+// always re-ordered naturally (Ch-1, Ch-2 … Ch-10) so the sidebar arrangement
+// does not depend on how the endpoint sorted its rows.
 export function treeToGroups(resp) {
   const cameras = [];
   const meta = {};
@@ -26,7 +29,7 @@ export function treeToGroups(resp) {
         cameraType: cam.camera_type,
       };
     });
-    return { cameras, meta };
+    return { cameras: sortCameraNames(cameras), meta };
   }
 
   // Legacy station-tree format: { stations: [...] }
@@ -44,7 +47,7 @@ export function treeToGroups(resp) {
     });
   });
 
-  return { cameras, meta };
+  return { cameras: sortCameraNames(cameras), meta };
 }
 
 // Resolve + fetch the accessible-camera tree for the logged-in user and the

@@ -10,6 +10,7 @@ import {
 } from "react";
 import userService, { currentUserId } from "../api/userService";
 import cameraService from "../api/cameraService";
+import { sortCameraNames } from "../utils/cameraOrder";
 
 // The right whose accessible-camera tree backs the Live Monitoring sidebar.
 const LIVE_MONITORING_RIGHT = "LIVE_MONITORING";
@@ -507,7 +508,9 @@ export function useLiveStreaming() {
   return ctx;
 }
 
-// Convert backend response (flat list or station tree) to flat { cameras, meta }
+// Convert backend response (flat list or station tree) to flat { cameras, meta }.
+// Names are re-ordered naturally (Ch-1, Ch-2 … Ch-10) so the sidebar always
+// lists channels in numerical order, whatever order the endpoint returned.
 function treeToFlat(resp) {
   const cameras = [];
   const meta = {};
@@ -521,7 +524,7 @@ function treeToFlat(resp) {
         cameraType: cam.camera_type,
       };
     });
-    return { cameras, meta };
+    return { cameras: sortCameraNames(cameras), meta };
   }
 
   const stations = resp?.stations || [];
@@ -538,5 +541,5 @@ function treeToFlat(resp) {
     });
   });
 
-  return { cameras, meta };
+  return { cameras: sortCameraNames(cameras), meta };
 }

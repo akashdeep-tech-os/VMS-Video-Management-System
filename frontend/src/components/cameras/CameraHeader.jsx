@@ -53,6 +53,14 @@ function CameraHeader({
             className="w-full md:w-auto py-1.5 px-2.5 text-[11px] font-bold bg-[var(--primary-color)] hover:opacity-90 text-white rounded-lg transition flex items-center justify-center gap-1 shadow-sm"
           >
             <FaCamera size={12} className="flex-shrink-0" />
+            <span>Auto Network Discovery</span>
+          </button>
+          <button
+            onClick={onAddClick}
+            type="button"
+            className="w-full md:w-auto py-1.5 px-2.5 text-[11px] font-bold bg-[var(--primary-color)] hover:opacity-90 text-white rounded-lg transition flex items-center justify-center gap-1 shadow-sm"
+          >
+            <FaCamera size={12} className="flex-shrink-0" />
             <span>Add Device</span>
           </button>
           <button

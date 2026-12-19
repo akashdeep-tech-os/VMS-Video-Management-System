@@ -26,6 +26,46 @@ function mapCamera(cam) {
   };
 }
 
+// Numeric-aware string compare: "Ch-2" sorts before "Ch-10", "NVR-01" before
+// "NVR-10" — plain lexicographic order does not do that.
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/**
+ * Deterministic row order for the device table, independent of the order the
+ * API happens to return (the list endpoint is cached for ~60 s, so a fresh
+ * insert can arrive in the middle of the list):
+ *   1. standalone cameras (no recorder) first,
+ *   2. then one group per NVR, ordered by NVR name,
+ *   3. inside a group: channel 1, 2, 3 ... 10, 11 (numeric, not lexicographic),
+ *   4. finally the camera name.
+ * The database ids are never used for ordering — they are presentation-only
+ * here and must not affect anything else.
+ */
+function compareCameras(a, b, nvrMap) {
+  const aNvr = a.nvrId != null ? nvrMap[a.nvrId] : undefined;
+  const bNvr = b.nvrId != null ? nvrMap[b.nvrId] : undefined;
+  const aGrouped = aNvr !== undefined;
+  const bGrouped = bNvr !== undefined;
+
+  if (aGrouped !== bGrouped) return aGrouped ? 1 : -1;
+
+  if (aGrouped && bGrouped) {
+    const byNvrName = collator.compare(aNvr?.name || "", bNvr?.name || "");
+    if (byNvrName !== 0) return byNvrName;
+    if (a.nvrId !== b.nvrId) return a.nvrId - b.nvrId;
+    // Rows whose channel is unknown sort after the numbered channels.
+    const toChannel = (c) =>
+      c != null && c !== "" && !Number.isNaN(Number(c))
+        ? Number(c)
+        : Number.MAX_SAFE_INTEGER;
+    const aCh = toChannel(a.channel);
+    const bCh = toChannel(b.channel);
+    if (aCh !== bCh) return aCh - bCh;
+  }
+
+  return collator.compare(a.name || "", b.name || "");
+}
+
 function Addcamera({ onBack }) {
   const [status, setStatus] = useState("all");
   const [search, setSearch] = useState("");
@@ -142,7 +182,10 @@ function Addcamera({ onBack }) {
 
   const handleAddCamera = (newCamera) => {
     if (newCamera) {
-      setCameras((prev) => [newCamera, ...prev]);
+      // The API answers with a raw snake_case camera; map it into the table's
+      // row shape so it renders (and sorts) exactly like the loaded rows
+      // instead of being prepended as a half-formed object.
+      setCameras((prev) => [mapCamera(newCamera), ...prev]);
     } else {
       loadCameras();
     }
@@ -166,13 +209,18 @@ function Addcamera({ onBack }) {
     setEditingCamera(null);
   };
 
-  const filteredCameras = cameras.filter((cam) => {
-    const matchStatus = status === "all" || cam.status === status;
-    const matchSearch =
-      cam.name.toLowerCase().includes(search.toLowerCase()) ||
-      cam.ip.includes(search);
-    return matchStatus && matchSearch;
-  });
+  // Filter first, then sort: the serial number column is derived from the
+  // position in THIS array, so it renumbers itself after every add, edit,
+  // delete, search or filter — no refetch, no page reload.
+  const filteredCameras = cameras
+    .filter((cam) => {
+      const matchStatus = status === "all" || cam.status === status;
+      const matchSearch =
+        cam.name.toLowerCase().includes(search.toLowerCase()) ||
+        cam.ip.includes(search);
+      return matchStatus && matchSearch;
+    })
+    .sort((a, b) => compareCameras(a, b, nvrMap));
 
   const detailedCameraData = cameras.find(
     (c) => c.id === activeDetailCamera?.id,
