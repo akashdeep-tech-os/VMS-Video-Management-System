@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useOutletContext } from "react-router-dom";
 import CameraTable from "../../components/cameras/CameraTable";
 import CameraHeader from "../../components/cameras/CameraHeader";
 import cameraService from "../../api/cameraService";
 import nvrService from "../../api/nvrService";
+import { isAdmin } from "../../api/userService";
 import AddCameraModal from "../../components/cameras/AddCameraModal";
+import NetworkDiscoveryPanel from "../../components/cameras/NetworkDiscoveryPanel";
 import CameraDetailsDrawer from "../../components/cameras/CameraDetailsDrawer";
 import { AnimatePresence } from "framer-motion";
 import { useLiveStreaming } from "../../context/LiveStreamingContext";
@@ -75,6 +77,8 @@ function Addcamera({ onBack }) {
   const [nvrMap, setNvrMap] = useState({});
 
   const [showModal, setShowModal] = useState(false);
+  const [showDiscovery, setShowDiscovery] = useState(false);
+  const deviceHeading = useRef(null);
   const [activeDetailCamera, setActiveDetailCamera] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [editingCamera, setEditingCamera] = useState(null);
@@ -209,6 +213,16 @@ function Addcamera({ onBack }) {
     setEditingCamera(null);
   };
 
+  const openDiscovery = () => {
+    setActiveDetailCamera(null);
+    setShowDiscovery(true);
+  };
+
+  const backToDevices = () => {
+    setShowDiscovery(false);
+    deviceHeading.current?.focus({ preventScroll: true });
+  };
+
   // Filter first, then sort: the serial number column is derived from the
   // position in THIS array, so it renumbers itself after every add, edit,
   // delete, search or filter — no refetch, no page reload.
@@ -228,8 +242,10 @@ function Addcamera({ onBack }) {
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center min-h-[3rem] h-auto md:h-12 py-2.5 md:py-0 px-4 border-b border-[var(--border-color)] bg-[var(--card-bg)] flex-shrink-0 gap-2 sm:gap-0">
+      <div className={`flex min-h-[3rem] shrink-0 justify-between border-b border-[var(--border-color)] bg-[var(--card-bg)] px-4 py-2.5 md:h-12 md:py-0 ${showDiscovery ? "flex-wrap items-center gap-2" : "flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:gap-0"}`}>
         <CameraHeader
+          headingRef={deviceHeading}
+          onBackToDevices={showDiscovery ? backToDevices : undefined}
           search={search}
           setSearch={setSearch}
           status={status}
@@ -237,6 +253,7 @@ function Addcamera({ onBack }) {
           selectedIds={selectedIds}
           handleBulkDelete={handleBulkDelete}
           onAddClick={() => setShowModal(true)}
+          onDiscoveryClick={isAdmin() ? openDiscovery : undefined}
           onRefresh={handleRefresh}
           isRefreshing={isRefreshing}
           onBack={onBack}
@@ -244,11 +261,11 @@ function Addcamera({ onBack }) {
         />
       </div>
 
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden mx-2 my-2">
+      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden mx-2 my-2">
         <div
-          className={`h-auto min-h-0 flex flex-col transition-opacity duration-200 ${isRefreshing ? "opacity-40 pointer-events-none" : ""}`}
+          className={`min-h-0 min-w-0 flex flex-col transition-opacity duration-200 ${showDiscovery ? "flex-1" : "h-auto"} ${!showDiscovery && isRefreshing ? "opacity-40 pointer-events-none" : ""}`}
         >
-          <CameraTable
+          {!showDiscovery && <CameraTable
             cameras={filteredCameras}
             toggleVisibility={toggleVisibility}
             handleDelete={handleDelete}
@@ -260,17 +277,18 @@ function Addcamera({ onBack }) {
             activeDetailCamera={activeDetailCamera}
             nvrIds={nvrIds}
             onSyncChannels={handleSyncChannels}
-          />
+          />}
+          <NetworkDiscoveryPanel active={showDiscovery} onAddCamera={handleAddCamera} />
         </div>
 
-        <AnimatePresence>
+        {!showDiscovery && <AnimatePresence>
           {detailedCameraData && (
             <CameraDetailsDrawer
               camera={detailedCameraData}
               onClose={() => setActiveDetailCamera(null)}
             />
           )}
-        </AnimatePresence>
+        </AnimatePresence>}
       </div>
 
       <AddCameraModal

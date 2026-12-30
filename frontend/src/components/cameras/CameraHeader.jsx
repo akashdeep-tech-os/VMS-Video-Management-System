@@ -1,17 +1,17 @@
-import { FaCamera, FaSyncAlt, FaArrowLeft } from "react-icons/fa";
-import { FiTrash2, FiSearch } from "react-icons/fi";
+import { FaCamera, FaNetworkWired, FaSyncAlt } from "react-icons/fa";
+import { FiArrowLeft, FiTrash2, FiSearch } from "react-icons/fi";
 
 function CameraHeader({
+  headingRef,
+  onBackToDevices,
   search,
   setSearch,
-  status,
-  setStatus,
   selectedIds = [],
   handleBulkDelete,
   onAddClick,
+  onDiscoveryClick,
   onRefresh,
   isRefreshing,
-  onBack,
   cameraCount = 0,
 }) {
   const hasSelection = selectedIds.length > 0;
@@ -23,7 +23,7 @@ function CameraHeader({
         <div className=" flex-shrink-0">
           <FaCamera className="text-[var(--primary-color)] text-[22px]" />
         </div>
-        <h2 className="text-xs md:text-[18px] font-bold tracking-tight text-[var(--text-dark)] leading-none whitespace-nowrap">
+        <h2 ref={headingRef} tabIndex={-1} className="text-xs md:text-[18px] font-bold tracking-tight text-[var(--text-dark)] leading-none whitespace-nowrap">
           Device Management
         </h2>
         <span className="text-[13px] bg-[var(--primary-color)]/10 text-[var(--primary-color)] px-2 py-0.5 rounded-full font-bold">
@@ -31,8 +31,16 @@ function CameraHeader({
         </span>
       </div>
 
-      {/* RIGHT: Search + Filters + Actions */}
-      <div className="w-full md:w-auto flex flex-col gap-2 md:flex-row md:items-center">
+      {onBackToDevices ? (
+        <button
+          type="button"
+          onClick={onBackToDevices}
+          className="ml-auto inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-dark)] hover:bg-[var(--hover-bg)] sm:text-sm"
+        >
+          <FiArrowLeft size={16} className="shrink-0" aria-hidden="true" />
+          Back to Device Management
+        </button>
+      ) : <div className="w-full md:w-auto flex flex-col gap-2 md:flex-row md:items-center">
         <div className="relative w-full md:w-[170px]">
           <span className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-[var(--text-muted)]">
             <FiSearch size={13} />
@@ -47,14 +55,14 @@ function CameraHeader({
         </div>
 
         <div className="flex gap-1.5 w-full md:w-auto items-center">
-          <button
-            onClick={onAddClick}
+          {onDiscoveryClick && <button
+            onClick={onDiscoveryClick}
             type="button"
             className="w-full md:w-auto py-1.5 px-2.5 text-[11px] font-bold bg-[var(--primary-color)] hover:opacity-90 text-white rounded-lg transition flex items-center justify-center gap-1 shadow-sm"
           >
-            <FaCamera size={12} className="flex-shrink-0" />
+            <FaNetworkWired size={12} className="flex-shrink-0" />
             <span>Auto Network Discovery</span>
-          </button>
+          </button>}
           <button
             onClick={onAddClick}
             type="button"
@@ -93,7 +101,7 @@ function CameraHeader({
             />
           </button>
         </div>
-      </div>
+      </div>}
     </>
   );
 }

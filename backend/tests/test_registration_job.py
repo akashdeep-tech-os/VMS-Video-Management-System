@@ -19,8 +19,10 @@ from sqlalchemy.orm import Session as ORMSession
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.routes import cameras as camera_routes
 from app.core.database import Base
 from app.models.camera import Camera
+from app.schemas.camera import CameraCreateRtsp
 from app.services import mediamtx
 from app.services.onvif import build_rtsp_url
 from app.services.registration import CameraRegistrationJob, registration_job
@@ -95,6 +97,20 @@ class RegistrationJobTests(unittest.IsolatedAsyncioTestCase):
             return True
 
         return calls, fake_list_paths, fake_add_path
+
+    async def test_rtsp_registration_preserves_encoded_credentials_and_stream_paths(self):
+        source = "rtsp://fixture%2Boperator:fixture%40pass%3A%23%25@10.0.0.19:8554/live?channel=2&subtype=0"
+        sub_source = source.replace("subtype=0", "subtype=1")
+        calls, _, add_path = self._stub_mediamtx({})
+        with new_session(self.engine) as session, \
+             mock.patch.object(mediamtx.mediamtx, "add_path", new=add_path), \
+             mock.patch.object(camera_routes.cache, "invalidate_camera_caches", new_callable=mock.AsyncMock):
+            camera = await camera_routes.create_camera_rtsp(
+                CameraCreateRtsp(name="Fixture stream", rtsp_url=source, rtsp_sub_url=sub_source), session,
+            )
+            self.assertEqual((camera.username, camera.password), ("fixture+operator", "fixture@pass:#%"))
+            self.assertEqual(calls[:2], [(mediamtx.path_name(camera.id), source),
+                                         (mediamtx.sub_path_name(camera.id), sub_source)])
 
     async def test_already_synced_media_mtx_needs_zero_http_calls(self):
         """Diff reconciliation: paths that already exist with the right source

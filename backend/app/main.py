@@ -4,13 +4,14 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, cameras, dashboard, health, nvr, playback, system, users
+from app.api.routes import auth, cameras, dashboard, discovery, health, nvr, playback, system, users
 from app.core import cache
 from app.core.bootstrap import ensure_bootstrap_admin
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.core.redis import close_redis, init_redis
 from app.services import mediamtx
+from app.services.discovery.jobs import discovery_jobs
 from app.services.registration import registration_job
 from app.services.status import status_monitor
 
@@ -34,12 +35,16 @@ async def lifespan(app: FastAPI):
     # Camera TCP health checks run in the background from here on; the
     # status/dashboard endpoints only read the precomputed results.
     status_monitor.start()
-    yield
-    await status_monitor.stop()
-    await registration_job.stop()
-    await mediamtx.mediamtx.close()
-    await close_redis()
-    logger.info("Shutting down %s", settings.app_name)
+    discovery_jobs.start()
+    try:
+        yield
+    finally:
+        await discovery_jobs.stop()
+        await status_monitor.stop()
+        await registration_job.stop()
+        await mediamtx.mediamtx.close()
+        await close_redis()
+        logger.info("Shutting down %s", settings.app_name)
 
 
 app = FastAPI(
@@ -63,6 +68,7 @@ app.include_router(health.router, prefix="/api/v1")
 app.include_router(health.router)
 app.include_router(cameras.router, prefix="/api/v1")
 app.include_router(nvr.router, prefix="/api/v1")
+app.include_router(discovery.router, prefix="/api/v1")
 app.include_router(dashboard.router, prefix="/api/v1")
 app.include_router(system.router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")

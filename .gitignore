@@ -1,5 +1,6 @@
 # Environment
 .env
+/.local-camera-certs/
 
 # Python
 __pycache__/

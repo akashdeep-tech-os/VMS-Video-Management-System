@@ -9,8 +9,9 @@
 // plain Error (with .status and .code attached) on failure. Every domain
 // service (auth, users, cameras, dashboard, ...) is built on top of it.
 
-const API_BASE =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1";
+export const API_BASE =
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.DEV ? "/api/v1" : "http://localhost:8000/api/v1");
 
 const TOKEN_KEY = "vms_token";
 

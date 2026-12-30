@@ -181,7 +181,7 @@ Copy `.env.example` to `.env` if it does not exist and adjust values.
 | `LOG_DIR`            | ./logs                   | Log file directory (rotates at 5 MB) |
 | `DATABASE_URL`       | sqlite:///./streaming.db | SQLAlchemy database URL              |
 | `CORS_ORIGINS`       | http://localhost:5173    | Comma-separated allowed origins      |
-| `VITE_API_BASE_URL`  | http://localhost:8000/api/v1 | Frontend API base URL (Vite). Docker builds bake `/api/v1` (same-origin, nginx proxies it). **Must include the `/api/v1` suffix** — it is also the base the playback API uses. |
+| `VITE_API_BASE_URL`  | `/api/v1` in Vite dev | Frontend API base URL, also used by playback unless overridden. The local Vite proxy sends `/api/v1` to port 8000 for loopback clients. Docker uses `/api/v1` through nginx by default. An explicit base must include the `/api/v1` suffix. |
 | `MEDIAMTX_API_URL`   | http://localhost:9997    | MediaMTX control API                 |
 | `MEDIAMTX_RTSP_URL`  | rtsp://localhost:8554    | RTSP endpoint                        |
 | `MEDIAMTX_RTMP_URL`  | rtmp://localhost:1935    | RTMP endpoint                        |

@@ -149,14 +149,14 @@ async def create_camera(payload: CameraCreate, db: Session = Depends(get_db)) ->
 @router.post("/rtsp", response_model=CameraRead, status_code=201)
 async def create_camera_rtsp(payload: CameraCreateRtsp, db: Session = Depends(get_db)) -> Camera:
     """Register a camera directly from an RTSP URL (no ONVIF probe needed)."""
-    from urllib.parse import urlparse
+    from urllib.parse import unquote, urlparse
 
     parsed = urlparse(payload.rtsp_url)
     host = parsed.hostname or ""
     port = parsed.port or 554
     path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
-    username = parsed.username or ""
-    password = parsed.password or ""
+    username = unquote(parsed.username or "")
+    password = unquote(parsed.password or "")
 
     if not host:
         raise HTTPException(status_code=422, detail="Invalid RTSP URL: no hostname found")
